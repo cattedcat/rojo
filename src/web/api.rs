@@ -34,6 +34,47 @@ pub async fn call(
     remote_addr: SocketAddr,
     mut request: Request<Body>,
 ) -> Response<Body> {
+    if request.method() == Method::GET && request.uri().path().starts_with("/api/agent/v1/changes/")
+    {
+        return ApiService::new(serve_session, remote_addr)
+            .handle_agent_changes(request)
+            .await;
+    }
+    if request.uri().path().starts_with("/api/agent/v1/") {
+        if request.method() != Method::POST || !remote_addr.ip().is_loopback() {
+            return super::util::response(
+                StatusCode::FORBIDDEN,
+                "application/json",
+                "{\"error\":\"loopback POST required\"}",
+            );
+        }
+        return crate::agent_sync::route(
+            Arc::clone(&serve_session.agent),
+            serve_session.agent_sender.clone(),
+            serve_session.session_id(),
+            request,
+        )
+        .await;
+    }
+    {
+        let agent = serve_session.agent.lock().unwrap();
+        if agent.controller_token.is_some() && request.uri().path() != "/api/rojo" {
+            let token = request
+                .headers()
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .unwrap_or("");
+            let path = request.uri().path();
+            if !agent.permits_source_read(token)
+                || !(path.starts_with("/api/read/")
+                    || path == "/api/serialize"
+                    || path == "/api/ref-patch")
+            {
+                return super::util::response(StatusCode::FORBIDDEN, "application/json", "{\"error\":\"managed source requires the exact binding capability and one-way source reads\"}");
+            }
+        }
+    }
     let service = ApiService::new(serve_session, remote_addr);
 
     match (request.method(), request.uri().path()) {
@@ -81,8 +122,65 @@ impl ApiService {
         }
     }
 
+    async fn handle_agent_changes(&self, request: Request<Body>) -> Response<Body> {
+        let agent = self.serve_session.agent.lock().unwrap();
+        let token = request
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or("");
+        if !self.remote_addr.ip().is_loopback()
+            || agent.controller_token.is_none()
+            || !agent.permits_source_read(token)
+        {
+            return super::util::response(
+                StatusCode::FORBIDDEN,
+                "application/json",
+                "{\"error\":\"exact managed binding required\"}",
+            );
+        }
+        let cursor = request
+            .uri()
+            .path()
+            .trim_start_matches("/api/agent/v1/changes/")
+            .parse::<u32>();
+        let Some((cursor, patches)) = cursor
+            .ok()
+            .and_then(|cursor| self.serve_session.message_queue().read_since(cursor))
+        else {
+            return super::util::response(
+                StatusCode::CONFLICT,
+                "application/json",
+                "{\"error\":\"stale source cursor; reconnect\"}",
+            );
+        };
+        let tree = self.serve_session.tree();
+        let messages = patches
+            .into_iter()
+            .map(|mut patch| {
+                // Several edits can finish between polls; instances added and then
+                // removed are absent from the current snapshot and must not panic.
+                patch.added.retain(|id| tree.get_instance(*id).is_some());
+                patch
+                    .updated
+                    .retain(|update| tree.get_instance(update.id).is_some());
+                SubscribeMessage::from_patch_update(&tree, patch)
+            })
+            .collect();
+        msgpack_ok(super::interface::AgentChangesResponse {
+            session_id: self.serve_session.session_id(),
+            message_cursor: cursor,
+            agent_revision: agent.revision,
+            agent_digest: agent.digest.clone(),
+            messages,
+        })
+    }
+
     /// Get a summary of information about the server
     async fn handle_api_rojo(&self) -> Response<Body> {
+        let agent = self.serve_session.agent.lock().unwrap();
+        let managed = agent.controller_token.is_some();
         let tree = self.serve_session.tree();
         let root_instance_id = tree.get_root_id();
 
@@ -91,10 +189,22 @@ impl ApiService {
             protocol_version: PROTOCOL_VERSION,
             session_id: self.serve_session.session_id(),
             project_name: self.serve_session.project_name().to_owned(),
-            expected_place_ids: self.serve_session.serve_place_ids().cloned(),
+            expected_place_ids: if managed {
+                agent.expected_place_id.map(|id| [id].into_iter().collect())
+            } else {
+                self.serve_session.serve_place_ids().cloned()
+            },
             unexpected_place_ids: self.serve_session.blocked_place_ids().cloned(),
-            place_id: self.serve_session.place_id(),
-            game_id: self.serve_session.game_id(),
+            place_id: if managed {
+                None
+            } else {
+                self.serve_session.place_id()
+            },
+            game_id: if managed {
+                None
+            } else {
+                self.serve_session.game_id()
+            },
             root_instance_id,
         })
     }
@@ -197,6 +307,7 @@ impl ApiService {
             }
         };
 
+        let agent = self.serve_session.agent.lock().unwrap();
         let message_queue = self.serve_session.message_queue();
         let message_cursor = message_queue.cursor();
 
@@ -217,6 +328,11 @@ impl ApiService {
         msgpack_ok(ReadResponse {
             session_id: self.serve_session.session_id(),
             message_cursor,
+            agent_revision: agent.controller_token.as_ref().map(|_| agent.revision),
+            agent_digest: agent
+                .controller_token
+                .as_ref()
+                .map(|_| agent.digest.clone()),
             instances,
         })
     }

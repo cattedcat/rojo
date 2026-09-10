@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File},
-    io::BufWriter,
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
 };
 
 use clap::Parser;
@@ -22,6 +23,15 @@ pub struct PluginCommand {
 /// Manages Rojo's Roblox Studio plugin.
 #[derive(Debug, Parser)]
 pub enum PluginSubcommand {
+    /// Export the exact plugin embedded in this binary without installing it.
+    Build {
+        #[clap(long, short)]
+        output: PathBuf,
+    },
+
+    /// Print the exact managed source build identity shared by CLI and plugin.
+    BuildInfo,
+
     /// Install the plugin in Roblox Studio's plugins folder. If the plugin is
     /// already installed, installing it again will overwrite the current plugin
     /// file.
@@ -40,6 +50,11 @@ impl PluginCommand {
 impl PluginSubcommand {
     pub fn run(self) -> anyhow::Result<()> {
         match self {
+            PluginSubcommand::Build { output } => write_plugin(&output),
+            PluginSubcommand::BuildInfo => {
+                println!("{}", crate::agent_sync::BUILD);
+                Ok(())
+            }
             PluginSubcommand::Install => install_plugin(),
             PluginSubcommand::Uninstall => uninstall_plugin(),
         }
@@ -70,14 +85,17 @@ fn install_plugin() -> anyhow::Result<()> {
     let plugin_path = plugins_folder_path.join(PLUGIN_FILE_NAME);
     log::debug!("Writing plugin to {}", plugin_path.display());
 
-    let mut file = BufWriter::new(File::create(plugin_path)?);
+    write_plugin(&plugin_path)
+}
 
+fn write_plugin(path: &Path) -> anyhow::Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
     let session = initialize_plugin()?;
     let tree = session.tree();
     let root_id = tree.get_root_id();
 
     rbx_binary::to_writer(&mut file, tree.inner(), &[root_id])?;
-
+    file.flush()?;
     Ok(())
 }
 
@@ -99,4 +117,23 @@ fn uninstall_plugin() -> anyhow::Result<()> {
 #[test]
 fn plugin_initialize() {
     let _ = initialize_plugin().unwrap();
+}
+
+#[test]
+fn embedded_plugin_reports_the_exact_managed_binary_build() {
+    let session = initialize_plugin().unwrap();
+    let tree = session.tree();
+    let module = tree
+        .descendants(tree.get_root_id())
+        .find(|instance| instance.name() == "ManagedBuild")
+        .expect("embedded plugin must contain its generated build identity");
+    assert_eq!(
+        module.properties().get(&"Source".into()),
+        Some(&rbx_dom_weak::types::Variant::String(format!(
+            "return {:?}\n",
+            crate::agent_sync::BUILD
+        )))
+    );
+    assert!(crate::agent_sync::BUILD.starts_with("rojo-agent-v1:"));
+    assert_eq!(crate::agent_sync::BUILD.len(), "rojo-agent-v1:".len() + 64);
 }

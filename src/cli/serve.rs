@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
 };
 
+use anyhow::Context;
 use clap::Parser;
 use memofs::Vfs;
 use termcolor::{BufferWriter, Color, ColorChoice, ColorSpec, WriteColor};
@@ -67,6 +68,26 @@ impl ServeCommand {
             self.allowed_hosts
         };
 
+        if let Ok(token) = std::env::var("ROJO_AGENT_CONTROLLER_TOKEN") {
+            anyhow::ensure!(
+                ip.is_loopback(),
+                "managed synchronization requires loopback binding"
+            );
+            anyhow::ensure!(
+                token.len() >= 32,
+                "ROJO_AGENT_CONTROLLER_TOKEN must contain at least 32 characters"
+            );
+            let mut agent = session.agent.lock().unwrap();
+            agent.controller_token = Some(token);
+            if let Ok(place) = std::env::var("ROJO_AGENT_PLACE_ID") {
+                let place: u64 = place
+                    .parse()
+                    .context("ROJO_AGENT_PLACE_ID must be a positive integer")?;
+                anyhow::ensure!(place > 0, "ROJO_AGENT_PLACE_ID must be nonzero");
+                agent.expected_place_id = Some(place);
+            }
+            agent.update(&session.tree());
+        }
         let server = LiveServer::new(session);
 
         server.start((ip, port).into(), allowed_hosts, || {

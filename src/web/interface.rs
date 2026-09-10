@@ -167,12 +167,27 @@ pub struct ServerInfoResponse {
     pub root_instance_id: Ref,
 }
 
+/// Serial, capability-authenticated managed changes response.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChangesResponse<'a> {
+    pub session_id: SessionId,
+    pub message_cursor: u32,
+    pub agent_revision: u64,
+    pub agent_digest: String,
+    pub messages: Vec<SubscribeMessage<'a>>,
+}
+
 /// Response body from /api/read/{id}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadResponse<'a> {
     pub session_id: SessionId,
     pub message_cursor: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_digest: Option<String>,
     pub instances: HashMap<Ref, Instance<'a>>,
 }
 

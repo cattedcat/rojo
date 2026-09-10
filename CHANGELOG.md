@@ -31,6 +31,10 @@ Making a new release? Simply add the new header with the version and date undern
 
 ## Unreleased
 
+* Protected the instance-tree web page with the managed source capability when managed synchronization is enabled.
+
+* Added opt-in managed Studio synchronization with source revisions, explicit refresh, exact connection acknowledgements, and persistent precision source holds.
+
 ## [7.8.1] (December 18th, 2026)
 
 * Fixed `AssetContentMap` properties not being supported by syncback ([#1388])

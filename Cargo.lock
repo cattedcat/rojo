@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "rojo"
-version = "7.8.1"
+version = "7.8.1+rbxmux.1"
 dependencies = [
  "anyhow",
  "backtrace",

@@ -7,6 +7,7 @@ pub mod cli;
 #[cfg(test)]
 mod tree_view;
 
+mod agent_sync;
 mod change_processor;
 mod glob;
 mod json;

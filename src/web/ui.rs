@@ -21,6 +21,24 @@ use crate::{
 };
 
 pub async fn call(serve_session: Arc<ServeSession>, request: Request<Body>) -> Response<Body> {
+    // This page renders complete property values, including script source.
+    // Preserve the ordinary web UI, but apply the managed source-read gate.
+    if request.uri().path() == "/show-instances" {
+        let agent = serve_session.agent.lock().unwrap();
+        let token = request
+            .headers()
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .unwrap_or("");
+        if agent.controller_token.is_some() && !agent.permits_source_read(token) {
+            return response(
+                StatusCode::FORBIDDEN,
+                "application/json",
+                "{\"error\":\"managed source requires the exact binding capability\"}",
+            );
+        }
+    }
     let service = UiService::new(serve_session);
 
     match (request.method(), request.uri().path()) {
