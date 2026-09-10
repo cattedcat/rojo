@@ -19,6 +19,7 @@ local strict = require(Plugin.strict)
 local Dictionary = require(Plugin.Dictionary)
 local ServeSession = require(Plugin.ServeSession)
 local ApiContext = require(Plugin.ApiContext)
+local ManagedSync = require(Plugin.ManagedSync)
 local PatchSet = require(Plugin.PatchSet)
 local PatchTree = require(Plugin.PatchTree)
 local preloadAssets = require(Plugin.preloadAssets)
@@ -52,6 +53,11 @@ local App = Roact.Component:extend("App")
 
 function App:init()
 	preloadAssets()
+	if RunService:IsEdit() then
+		self.managedSync = ManagedSync.new(function()
+			return self.serveSession == nil
+		end)
+	end
 
 	local priorSyncInfo = self:getPriorSyncInfo()
 	self.host, self.setHost = Roact.createBinding(priorSyncInfo.host or "")
@@ -174,6 +180,9 @@ function App:init()
 end
 
 function App:willUnmount()
+	if self.managedSync then
+		self.managedSync:destroy()
+	end
 	self:endSession()
 
 	self.waypointConnection:Disconnect()
@@ -601,6 +610,9 @@ function App:useRunningConnectionInfo()
 end
 
 function App:startSession()
+	if self.managedSync and (self.managedSync.active or self.managedSync.busy) then
+		return
+	end
 	local claimedLock, priorOwner = self:claimSyncLock()
 	if not claimedLock then
 		local msg = string.format("Could not sync because user '%s' is already syncing", tostring(priorOwner))

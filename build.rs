@@ -47,11 +47,71 @@ fn snapshot_from_fs_path(path: &Path) -> io::Result<VfsSnapshot> {
     }
 }
 
+// Fingerprint effective source contents, including local dependencies and dirty
+// files, rather than Git metadata. Paths and lengths frame each entry so the
+// digest is deterministic and independent of checkout location or timestamps.
+fn hash_source_path(root: &Path, path: &Path, hash: &mut blake3::Hasher) -> io::Result<()> {
+    println!("cargo:rerun-if-changed={}", path.display());
+    if path.is_dir() {
+        let mut entries = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == ".git" || name == "target" {
+                continue;
+            }
+            hash_source_path(root, &entry.path(), hash)?;
+        }
+    } else {
+        let relative = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let contents = fs::read(path)?;
+        hash.update(&(relative.len() as u64).to_le_bytes());
+        hash.update(relative.as_bytes());
+        hash.update(&(contents.len() as u64).to_le_bytes());
+        hash.update(&contents);
+    }
+    Ok(())
+}
+
+fn managed_build_identity(root: &Path) -> io::Result<String> {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"rojo-agent-effective-source-v1\0");
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "build.rs",
+        "plugin.project.json",
+        "src",
+        "crates",
+        "plugin",
+        "assets",
+        "build",
+    ] {
+        hash_source_path(root, &root.join(path), &mut hash)?;
+    }
+    Ok(format!("rojo-agent-v1:{}", hash.finalize().to_hex()))
+}
+
 fn main() -> Result<(), anyhow::Error> {
     let out_dir = env::var_os("OUT_DIR").unwrap();
 
     let root_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let plugin_dir = root_dir.join("plugin");
+    let managed_build = managed_build_identity(&root_dir)?;
+    println!("cargo:rustc-env=ROJO_AGENT_BUILD={managed_build}");
+    let mut plugin_source = snapshot_from_fs_path(&plugin_dir.join("src"))?;
+    let VfsSnapshot::Dir { children } = &mut plugin_source else {
+        unreachable!()
+    };
+    children.insert(
+        "ManagedBuild.lua".into(),
+        VfsSnapshot::file(format!("return {managed_build:?}\n")),
+    );
     let templates_dir = root_dir.join("assets").join("project-templates");
 
     let our_version = Version::parse(env::var_os("CARGO_PKG_VERSION").unwrap().to_str().unwrap())?;
@@ -72,7 +132,7 @@ fn main() -> Result<(), anyhow::Error> {
             "http" => snapshot_from_fs_path(&plugin_dir.join("http"))?,
             "log" => snapshot_from_fs_path(&plugin_dir.join("log"))?,
             "rbx_dom_lua" => snapshot_from_fs_path(&plugin_dir.join("rbx_dom_lua"))?,
-            "src" => snapshot_from_fs_path(&plugin_dir.join("src"))?,
+            "src" => plugin_source,
             "Packages" => snapshot_from_fs_path(&plugin_dir.join("Packages"))?,
             "Version.txt" => snapshot_from_fs_path(&plugin_dir.join("Version.txt"))?,
             "UploadDetails.json" => snapshot_from_fs_path(&plugin_dir.join("UploadDetails.json"))?,

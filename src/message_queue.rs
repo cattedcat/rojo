@@ -74,6 +74,13 @@ impl<T: Clone> MessageQueue<T> {
         self.subscribe(cursor)
     }
 
+    /// Nonblocking history read for the managed plugin's serial apply worker.
+    pub fn read_since(&self, cursor: u32) -> Option<(u32, Vec<T>)> {
+        let messages = self.messages.read().unwrap();
+        let rest = messages.get(cursor as usize..)?;
+        Some((messages.len() as u32, rest.to_vec()))
+    }
+
     pub fn cursor(&self) -> u32 {
         self.messages.read().unwrap().len() as u32
     }

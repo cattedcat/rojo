@@ -12,6 +12,7 @@ use memofs::Vfs;
 use thiserror::Error;
 
 use crate::{
+    agent_sync::{AgentState, Command, Worker},
     change_processor::ChangeProcessor,
     message_queue::MessageQueue,
     project::{Project, ProjectError},
@@ -50,6 +51,9 @@ pub struct ServeSession {
     /// When the serve session was started. Used only for user-facing
     /// diagnostics.
     start_time: Instant,
+
+    pub(crate) agent: Arc<Mutex<AgentState>>,
+    pub(crate) agent_sender: Sender<Command>,
 
     /// The root project for the serve session.
     ///
@@ -128,16 +132,27 @@ impl ServeSession {
 
         let (tree_mutation_sender, tree_mutation_receiver) = crossbeam_channel::unbounded();
 
+        let agent = Arc::new(Mutex::new(AgentState::default()));
+        let (agent_sender, agent_receiver) = crossbeam_channel::unbounded();
+
         log::trace!("Starting ChangeProcessor");
         let change_processor = ChangeProcessor::start(
             Arc::clone(&tree),
             Arc::clone(&vfs),
             Arc::clone(&message_queue),
             tree_mutation_receiver,
+            Worker {
+                state: Arc::clone(&agent),
+                receiver: agent_receiver,
+                session_id,
+                start_path: start_path.to_owned(),
+            },
         );
 
         Ok(Self {
             change_processor,
+            agent,
+            agent_sender,
             start_time,
             session_id,
             root_project,

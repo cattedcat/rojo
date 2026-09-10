@@ -482,6 +482,20 @@ function ServeSession:__applyPatch(patch)
 	if historyRecording then
 		ChangeHistoryService:FinishRecording(historyRecording, Enum.FinishRecordingOperation.Commit)
 	end
+	return PatchSet.isEmpty(unappliedPatch)
+end
+
+function ServeSession:applyManagedChanges()
+	assert(self.__managed, "managed source worker required")
+	return self.__apiContext:readManagedChanges():andThen(function(response)
+		for _, patch in response.messages do
+			if not self:__applyPatch(patch) then
+				return Promise.reject("Managed source has unapplied changes")
+			end
+		end
+		self.__apiContext:setMessageCursor(response.messageCursor)
+		return response
+	end)
 end
 
 function ServeSession:__initialSync(serverInfo)
@@ -503,6 +517,9 @@ function ServeSession:__initialSync(serverInfo)
 		local success, catchUpPatch =
 			self.__reconciler:diff(readResponseBody.instances, serverInfo.rootInstanceId, game)
 
+		if not success and self.__managed then
+			return Promise.reject("Managed source reconciliation failed")
+		end
 		if not success then
 			Log.error("Could not compute a diff to catch up to the Rojo server: {:#?}", catchUpPatch)
 		end
@@ -560,8 +577,11 @@ function ServeSession:__initialSync(serverInfo)
 
 			return self.__apiContext:write(inversePatch)
 		elseif userDecision == "Accept" then
-			self:__applyPatch(catchUpPatch)
-			return Promise.resolve()
+			local applied = self:__applyPatch(catchUpPatch)
+			if self.__managed and not applied then
+				return Promise.reject("Managed source has unapplied changes")
+			end
+			return Promise.resolve(readResponseBody)
 		else
 			return Promise.reject("Invalid user decision: " .. userDecision)
 		end

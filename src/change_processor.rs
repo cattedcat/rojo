@@ -9,7 +9,9 @@ use std::{
 };
 
 use crate::{
+    agent_sync::{AgentState, Worker},
     message_queue::MessageQueue,
+    project::Project,
     snapshot::{
         apply_patch_set, compute_patch_set, AppliedPatchSet, InstigatingSource, PatchSet, RojoTree,
     },
@@ -51,7 +53,14 @@ impl ChangeProcessor {
         vfs: Arc<Vfs>,
         message_queue: Arc<MessageQueue<AppliedPatchSet>>,
         tree_mutation_receiver: Receiver<PatchSet>,
+        worker: Worker,
     ) -> Self {
+        let Worker {
+            state: agent,
+            receiver: agent_receiver,
+            session_id,
+            start_path,
+        } = worker;
         let (shutdown_sender, shutdown_receiver) = crossbeam_channel::bounded(1);
         let vfs_receiver = vfs.event_receiver();
         let task = JobThreadContext {
@@ -68,10 +77,36 @@ impl ChangeProcessor {
                 loop {
                     select! {
                         recv(vfs_receiver) -> event => {
-                            task.handle_vfs_event(event?);
+                            let event = event?;
+                            let mut state = agent.lock().unwrap();
+                            if state.hold.is_some() { state.pending_source_changes = true; }
+                            else {
+                                // A full snapshot recovers missed watcher events and keeps the
+                                // acknowledged revision paired with one complete project view.
+                                if state.controller_token.is_some() { task.refresh(&start_path, &mut state); }
+                                else { task.handle_vfs_event(event); }
+                            }
                         },
                         recv(tree_mutation_receiver) -> patch_set => {
-                            task.handle_tree_event(patch_set?);
+                            let patch = patch_set?;
+                            let state = agent.lock().unwrap();
+                            if state.controller_token.is_none() { task.handle_tree_event(patch); }
+                            // Managed synchronization is one-way; never write Studio changes
+                            // into authored source or let a legacy client bypass a source hold.
+                        },
+                        recv(agent_receiver) -> command => {
+                            let command = command?;
+                            let mut state = agent.lock().unwrap();
+                            let result = state.authorize(&command.token, &command.operation, &command.request, session_id)
+                                .and_then(|_| state.remember_request(&command.token, &command.operation, &command.request))
+                                .and_then(|_| state.apply(&command.operation, &command.request, session_id));
+                            let result = result.map(|result| {
+                                if command.operation == "refresh" || command.operation == "release" {
+                                    task.refresh(&start_path, &mut state);
+                                    state.snapshot(session_id)
+                                } else { result }
+                            });
+                            let _ = command.reply.send(result);
                         },
                         recv(shutdown_receiver) -> _ => {
                             log::trace!("ChangeProcessor shutdown signal received...");
@@ -114,6 +149,27 @@ struct JobThreadContext {
 }
 
 impl JobThreadContext {
+    fn refresh(&self, path: &std::path::Path, state: &mut AgentState) {
+        let result = (|| -> anyhow::Result<()> {
+            let project = Project::load_initial_project(&self.vfs, path)?;
+            let context = crate::snapshot::InstanceContext::with_emit_legacy_scripts(
+                project.emit_legacy_scripts,
+            );
+            let snapshot = snapshot_from_vfs(&context, &self.vfs, path)?;
+            let mut tree = self.tree.lock().unwrap();
+            let root = tree.get_root_id();
+            let patch = compute_patch_set(snapshot, &tree, root);
+            let applied = apply_patch_set(&mut tree, patch);
+            if !applied.is_empty() {
+                self.message_queue.push_messages(&[applied]);
+            }
+            state.update(&tree);
+            Ok(())
+        })();
+        state.source_error = result.err().map(|e| e.to_string());
+        state.pending_source_changes = false;
+    }
+
     /// Computes and applies patches to the DOM for a given file path.
     ///
     /// This function finds the nearest ancestor to the given path that has associated instances
