@@ -22,7 +22,6 @@ local defaultSettings = {
 	autoConnectPlaytestServer = false,
 	confirmationBehavior = "Initial" :: "Never" | "Initial" | "Large Changes" | "Unlisted PlaceId",
 	largeChangesConfirmationThreshold = 5,
-	playSounds = true,
 	typecheckingEnabled = false,
 	logLevel = "Info",
 	timingLogsEnabled = false,
