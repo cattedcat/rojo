@@ -18,7 +18,6 @@ function Notifications:render()
 		local targetTable = if notif.isFullscreen then fullscreenNotifs else popupNotifs
 		local targetComponent = if notif.isFullscreen then FullscreenNotification else Notification
 		targetTable["NotifID_" .. id] = e(targetComponent, {
-			soundPlayer = self.props.soundPlayer,
 			text = notif.text,
 			timeout = notif.timeout,
 			actions = notif.actions,

@@ -34,8 +34,6 @@ function FullscreenNotification:dismiss()
 end
 
 function FullscreenNotification:didMount()
-	self.props.soundPlayer:play(Assets.Sounds.Notification)
-
 	self.timeout = task.spawn(function()
 		local clock = os.clock()
 		local seen = false

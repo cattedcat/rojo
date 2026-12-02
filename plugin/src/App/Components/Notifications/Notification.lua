@@ -52,8 +52,6 @@ function Notification:didMount()
 		dampingRatio = 1,
 	}))
 
-	self.props.soundPlayer:play(Assets.Sounds.Notification)
-
 	self.timeout = task.spawn(function()
 		local clock = os.clock()
 		local seen = false

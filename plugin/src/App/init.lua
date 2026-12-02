@@ -23,7 +23,6 @@ local ManagedSync = require(Plugin.ManagedSync)
 local PatchSet = require(Plugin.PatchSet)
 local PatchTree = require(Plugin.PatchTree)
 local preloadAssets = require(Plugin.preloadAssets)
-local soundPlayer = require(Plugin.soundPlayer)
 local ignorePlaceIds = require(Plugin.ignorePlaceIds)
 local timeUtil = require(Plugin.timeUtil)
 local Theme = require(script.Theme)
@@ -996,7 +995,6 @@ function App:render()
 					DisplayOrder = 100,
 				}, {
 					Notifications = e(Notifications, {
-						soundPlayer = self.props.soundPlayer,
 						notifications = self.state.notifications,
 						onClose = function(id)
 							self:closeNotification(id)
@@ -1071,9 +1069,5 @@ function App:render()
 end
 
 return function(props)
-	local mergedProps = Dictionary.merge(props, {
-		soundPlayer = soundPlayer.new(Settings),
-	})
-
-	return e(App, mergedProps)
+	return e(App, props)
 end

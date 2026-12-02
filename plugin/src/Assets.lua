@@ -63,9 +63,6 @@ local Assets = {
 			[500] = "rbxassetid://2609138523",
 		},
 	},
-	Sounds = {
-		Notification = "rbxassetid://203785492",
-	},
 	StartSession = "",
 	SessionActive = "",
 	Configure = "",

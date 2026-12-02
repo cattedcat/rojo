@@ -174,14 +174,6 @@ function SettingsPage:render()
 				}),
 			}),
 
-			PlaySounds = e(Setting, {
-				id = "playSounds",
-				name = "Play Sounds",
-				description = "Toggle sound effects",
-				transparency = self.props.transparency,
-				layoutOrder = layoutIncrement(),
-			}),
-
 			EnableSyncFallback = e(Setting, {
 				id = "enableSyncFallback",
 				name = "Enable Sync Fallback",
