@@ -12,7 +12,7 @@ The loaded fork plugin creates a runtime-only, non-archivable `CoreGui.__RbxmuxR
 Attach request:
 
 ```json
-{"protocolVersion":1,"kind":"attach","baseUrl":"http://127.0.0.1:35001","expectedSessionId":"<Rojo UUID>","bindingId":"<rbxmux binding generation>","controllerToken":"<secret>"}
+{"protocolVersion":1,"kind":"attach","baseUrl":"http://localhost:35001","expectedSessionId":"<Rojo UUID>","bindingId":"<rbxmux binding generation>","controllerToken":"<secret>"}
 ```
 
 `status` needs only `protocolVersion` and `kind`. `detach` requires the same binding ID, expected UUID, and controller token; `reconnect` also requires the base URL. Attach retries with identical arguments return the current state. Conflicting requests cannot replace a live binding. Reconnect with the same server UUID detaches only after server authorization, rotates the plugin nonce, and requires a new applied acknowledgement. After the owned server exits, the controller may explicitly reconnect to a replacement UUID using the same binding ID and controller token; the plugin first authenticates the replacement and verifies that it is not held. A cached source hold refuses both reconnect paths and ordinary detach. To recover from a dead held server, only `detach` accepts `abandon:true`, with the exact retained binding ID, old UUID, and controller capability. This serial teardown stops the client without contacting the dead server or applying source. The owner must prove its exact Rojo process has exited and return Studio to an ordinary safe state before issuing abandonment; a timeout is insufficient. Abandonment never directly reconnects or attaches. A plugin restart never replays old workspace attributes or automatically recovers a managed connection.

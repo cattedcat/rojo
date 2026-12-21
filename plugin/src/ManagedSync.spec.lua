@@ -12,6 +12,10 @@ return function()
 				baseUrl = "http://127.0.0.1:1234",
 			}
 			expect(ManagedSync.validate(request)).to.equal(true)
+			request.baseUrl = "http://localhost:1234"
+			expect(ManagedSync.validate(request)).to.equal(true)
+			request.baseUrl = "http://localhost.example.com:1234"
+			expect(ManagedSync.validate(request)).to.equal(false)
 			request.baseUrl = "http://example.com:1234"
 			expect(ManagedSync.validate(request)).to.equal(false)
 			request.baseUrl = "http://127.0.0.1:1234"

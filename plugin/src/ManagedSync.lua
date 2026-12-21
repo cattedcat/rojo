@@ -29,8 +29,14 @@ function ManagedSync.validate(request)
 		end
 	end
 	if request.kind ~= "detach" then
-		if type(request.baseUrl) ~= "string" or not string.match(request.baseUrl, "^http://127%.0%.0%.1:%d+$") then
-			return false, "managed Rojo requires an explicit IPv4 loopback URL"
+		-- Studio 0.751 (December 2026) refuses an HttpService request to a literal loopback IP
+		-- ("Request to private/reserved IP addresses is not allowed") and allows `localhost`.
+		local url = request.baseUrl
+		if
+			type(url) ~= "string"
+			or not (string.match(url, "^http://localhost:%d+$") or string.match(url, "^http://127%.0%.0%.1:%d+$"))
+		then
+			return false, "managed Rojo requires an explicit loopback URL"
 		end
 	end
 	return true
